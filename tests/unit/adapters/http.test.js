@@ -4508,6 +4508,79 @@ describe('supports http with nodejs', () => {
       }
     });
 
+    it('should reject when an HTTP/2 request selects a proxy', async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          res.end('unexpected');
+        },
+        {
+          useHTTP2: true,
+          port: SERVER_PORT,
+        }
+      );
+
+      try {
+        const http2Axios = createHttp2Axios(`https://localhost:${server.address().port}`);
+
+        await assert.rejects(
+          http2Axios.get('/', {
+            proxy: {
+              protocol: 'http',
+              host: '127.0.0.1',
+              port: 1,
+            },
+          }),
+          (error) => {
+            assert.strictEqual(error.code, AxiosError.ERR_NOT_SUPPORT);
+            assert.match(error.message, /HTTP\/2 requests with a proxy are not supported/);
+            return true;
+          }
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should connect directly for HTTP/2 when only an environment proxy is configured', async () => {
+      const proxyEnvKeys = ['https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY'];
+      const originalProxyEnv = Object.create(null);
+      const server = await startHTTPServer(
+        (req, res) => {
+          res.end('OK');
+        },
+        {
+          useHTTP2: true,
+          port: SERVER_PORT,
+        }
+      );
+
+      for (const key of proxyEnvKeys) {
+        originalProxyEnv[key] = process.env[key];
+      }
+
+      process.env.https_proxy = 'http://127.0.0.1:1';
+      process.env.HTTPS_PROXY = 'http://127.0.0.1:1';
+      process.env.no_proxy = '';
+      process.env.NO_PROXY = '';
+
+      try {
+        const http2Axios = createHttp2Axios(`https://localhost:${server.address().port}`);
+        const { data } = await http2Axios.get('/');
+
+        assert.strictEqual(data, 'OK');
+      } finally {
+        for (const key of proxyEnvKeys) {
+          if (originalProxyEnv[key] === undefined) {
+            delete process.env[key];
+          } else {
+            process.env[key] = originalProxyEnv[key];
+          }
+        }
+
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should reject HTTP/2 connection failures without an uncaught session error', async () => {
       await assert.rejects(
         axios.get('https://127.0.0.1:1/', {
